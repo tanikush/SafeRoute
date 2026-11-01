@@ -5,7 +5,7 @@ import { supabase } from '../lib/supabase'
 import * as turf from '@turf/turf'
 
 const AJMER_CENTER = [26.4499, 74.6399]
-const STREETLIGHT_RADIUS_METERS = 100
+const LIGHTING_RADIUS_METERS = 100
 
 const KNOWN_PLACES = [
   {
@@ -44,9 +44,9 @@ async function geocode(place) {
   }
 
   const queries = [
-    cleanedPlace,
     `${cleanedPlace}, Ajmer, Rajasthan, India`,
     `${cleanedPlace}, Rajasthan, India`,
+    cleanedPlace,
   ]
 
   for (const query of [...new Set(queries)]) {
@@ -94,7 +94,11 @@ function distanceInMeters(lat1, lon1, lat2, lon2) {
       Math.cos(toRad(lat2)) *
       Math.sin(dLon / 2) ** 2
 
-  return 2 * earthRadius * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+  return (
+    2 *
+    earthRadius *
+    Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+  )
 }
 
 function countReportsNearRoute(routeCoordinates, reports) {
@@ -115,16 +119,14 @@ function countReportsNearRoute(routeCoordinates, reports) {
       continue
     }
 
-    const isNearRoute = routeCoordinates.some(([lat, lon]) => {
-      return (
-        distanceInMeters(
-          lat,
-          lon,
-          Number(report.latitude),
-          Number(report.longitude)
-        ) <= 200
-      )
-    })
+    const isNearRoute = routeCoordinates.some(([lat, lon]) =>
+      distanceInMeters(
+        lat,
+        lon,
+        Number(report.latitude),
+        Number(report.longitude)
+      ) <= 200
+    )
 
     if (!isNearRoute) continue
 
@@ -138,9 +140,13 @@ function countReportsNearRoute(routeCoordinates, reports) {
   return { negative, helpful }
 }
 
-// Count mapped streetlight points within 100 metres of a route.
-function countStreetlightsNearRoute(routeCoordinates, geojson) {
-  if (!geojson?.features || !routeCoordinates?.length) {
+// Match actual GeoJSON road geometry against a 100m route corridor.
+function getLightingAlongRoute(routeCoordinates, geojson) {
+  if (
+    !geojson?.features ||
+    !Array.isArray(geojson.features) ||
+    !routeCoordinates?.length
+  ) {
     return null
   }
 
@@ -148,46 +154,82 @@ function countStreetlightsNearRoute(routeCoordinates, geojson) {
     routeCoordinates.map(([lat, lon]) => [lon, lat])
   )
 
-  const lightingSegments = {
+  const routeBuffer = turf.buffer(
+    routeLine,
+    LIGHTING_RADIUS_METERS / 1000,
+    { units: 'kilometers' }
+  )
+
+  if (!routeBuffer) return null
+
+  const counts = {
+    totalRoadSegments: 0,
     lit: 0,
     unlit: 0,
     unknown: 0,
+    streetlightPoints: 0,
   }
 
-  const nearbyFeatures = geojson.features.filter((feature) => {
-    if (!feature.geometry) return false
+  const nearbyFeatures = []
+
+  for (const feature of geojson.features) {
+    if (!feature.geometry) continue
 
     try {
-      const featureGeometry = turf.feature(feature.geometry)
+      const geometryType = feature.geometry.type
+      const properties = feature.properties || {}
 
-      const distance = turf.pointToLineDistance(
-        turf.point(turf.centroid(featureGeometry).geometry.coordinates),
-        routeLine,
-        { units: 'meters' }
+      const featureObject = turf.feature(feature.geometry)
+
+      const isNearby = turf.booleanIntersects(
+        routeBuffer,
+        featureObject
       )
 
-      return distance <= 100
-    } catch {
-      return false
-    }
-  })
+      if (!isNearby) continue
 
-  nearbyFeatures.forEach((feature) => {
-    const lit = String(feature.properties?.lit || '').toLowerCase()
+      // Individual streetlight points, if present in the dataset.
+      if (
+        geometryType === 'Point' &&
+        properties.highway === 'street_lamp'
+      ) {
+        counts.streetlightPoints += 1
+        nearbyFeatures.push(feature)
+        continue
+      }
 
-    if (lit === 'yes') {
-      lightingSegments.lit += 1
-    } else if (lit === 'no') {
-      lightingSegments.unlit += 1
-    } else {
-      lightingSegments.unknown += 1
+      // Count actual road geometries, not point centroids.
+      if (
+        geometryType !== 'LineString' &&
+        geometryType !== 'MultiLineString'
+      ) {
+        continue
+      }
+
+      if (!properties.highway) continue
+
+      counts.totalRoadSegments += 1
+
+      const lit = String(properties.lit || '').toLowerCase()
+
+      if (lit === 'yes') {
+        counts.lit += 1
+      } else if (lit === 'no') {
+        counts.unlit += 1
+      } else {
+        counts.unknown += 1
+      }
+
+      nearbyFeatures.push(feature)
+    } catch (error) {
+      console.warn('Could not process lighting feature:', error)
     }
-  })
+  }
 
   return {
-    total: nearbyFeatures.length,
-    ...lightingSegments,
-    radius: 100,
+    ...counts,
+    radius: LIGHTING_RADIUS_METERS,
+    nearbyFeatures,
   }
 }
 
@@ -221,18 +263,26 @@ export default function SaferRoute({ onClose }) {
   const [error, setError] = useState('')
   const [reports, setReports] = useState([])
   const [lightingData, setLightingData] = useState(null)
-  const [lightingStatus, setLightingStatus] = useState('Loading lighting data...')
+  const [lightingStatus, setLightingStatus] = useState(
+    'Loading mapped road-lighting data...'
+  )
 
-  // Initialize map and load lighting GeoJSON.
+  // Initialize map and load GeoJSON.
   useEffect(() => {
     if (!mapElement.current || mapRef.current) return
 
-    const map = L.map(mapElement.current).setView(AJMER_CENTER, 13)
+    const map = L.map(mapElement.current).setView(
+      AJMER_CENTER,
+      13
+    )
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap contributors',
-      maxZoom: 19,
-    }).addTo(map)
+    L.tileLayer(
+      'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+      {
+        attribution: '&copy; OpenStreetMap contributors',
+        maxZoom: 19,
+      }
+    ).addTo(map)
 
     mapRef.current = map
 
@@ -240,21 +290,32 @@ export default function SaferRoute({ onClose }) {
 
     async function loadLightingData() {
       try {
-        const response = await fetch('/data/ajmer-lighting.geojson')
+        const response = await fetch(
+          '/data/ajmer-lighting.geojson'
+        )
 
         if (!response.ok) {
-          throw new Error('Could not load streetlight GeoJSON file.')
+          throw new Error('Could not load lighting GeoJSON.')
         }
 
         const geojson = await response.json()
 
-        if (!geojson.features || !Array.isArray(geojson.features)) {
-          throw new Error('Invalid GeoJSON data.')
+        if (
+          !Array.isArray(geojson.features)
+        ) {
+          throw new Error('Invalid GeoJSON FeatureCollection.')
         }
 
         if (!active) return
 
         setLightingData(geojson)
+
+        const roadCount = geojson.features.filter(
+          (feature) =>
+            ['LineString', 'MultiLineString'].includes(
+              feature.geometry?.type
+            ) && feature.properties?.highway
+        ).length
 
         const streetlightCount = geojson.features.filter(
           (feature) =>
@@ -263,69 +324,8 @@ export default function SaferRoute({ onClose }) {
         ).length
 
         setLightingStatus(
-          `${streetlightCount} mapped streetlight locations loaded`
+          `${roadCount.toLocaleString()} mapped road segments and ${streetlightCount} individual streetlight points loaded`
         )
-
-        const lightingLayer = L.geoJSON(geojson, {
-          pointToLayer: (feature, latlng) => {
-            if (feature.properties?.highway === 'street_lamp') {
-              return L.circleMarker(latlng, {
-                radius: 5,
-                color: '#b45309',
-                fillColor: '#fbbf24',
-                fillOpacity: 1,
-                weight: 1,
-              })
-            }
-
-            return L.circleMarker(latlng, {
-              radius: 4,
-              color: '#64748b',
-              fillColor: '#94a3b8',
-              fillOpacity: 0.8,
-            })
-          },
-
-          style: (feature) => {
-            const lit = String(
-              feature.properties?.lit || ''
-            ).toLowerCase()
-
-            let color = '#64748b'
-
-            if (lit === 'yes') color = '#16a34a'
-            if (lit === 'no') color = '#dc2626'
-
-            return {
-              color,
-              weight: 5,
-              opacity: 0.85,
-            }
-          },
-
-          onEachFeature: (feature, layer) => {
-            const properties = feature.properties || {}
-            const isStreetlight =
-              properties.highway === 'street_lamp'
-            const lit = String(properties.lit || '').toLowerCase()
-
-            let label = 'Streetlight location'
-
-            if (!isStreetlight) {
-              if (lit === 'yes') {
-                label = 'Mapped road lighting: Yes'
-              } else if (lit === 'no') {
-                label = 'Mapped road lighting: No'
-              } else {
-                label = 'Road lighting information unknown'
-              }
-            }
-
-            layer.bindPopup(label)
-          },
-        }).addTo(map)
-
-        lightingLayerRef.current = lightingLayer
       } catch (err) {
         console.error('Lighting data error:', err)
 
@@ -390,6 +390,13 @@ export default function SaferRoute({ onClose }) {
       return
     }
 
+    if (!lightingData) {
+      setError(
+        'Lighting data is still loading or unavailable. Please wait and try again.'
+      )
+      return
+    }
+
     setLoading(true)
 
     try {
@@ -409,66 +416,141 @@ export default function SaferRoute({ onClose }) {
       const response = await fetch(routeUrl)
 
       if (!response.ok) {
-        throw new Error('Route service is unavailable. Try again later.')
+        throw new Error(
+          'Route service is unavailable. Try again later.'
+        )
       }
 
       const routeData = await response.json()
 
       if (
         routeData.code !== 'Ok' ||
-        !routeData.routes ||
-        routeData.routes.length === 0
+        !routeData.routes?.length
       ) {
-        throw new Error('No driving route found between these locations.')
+        throw new Error(
+          'No driving route found between these locations.'
+        )
       }
 
-      const formattedRoutes = routeData.routes.map((route, index) => {
-        const coordinates = route.geometry.coordinates.map(
-          ([lon, lat]) => [lat, lon]
-        )
+      const formattedRoutes = routeData.routes.map(
+        (route, index) => {
+          const coordinates = route.geometry.coordinates.map(
+            ([lon, lat]) => [lat, lon]
+          )
 
-        const reportCounts = countReportsNearRoute(coordinates, reports)
+          const reportCounts = countReportsNearRoute(
+            coordinates,
+            reports
+          )
 
-        const streetlightCounts = countStreetlightsNearRoute(
-          coordinates,
-          lightingData
-        )
+          const lightingCounts = getLightingAlongRoute(
+            coordinates,
+            lightingData
+          )
 
-        return {
-          id: index,
-          coordinates,
-          distance: route.distance,
-          duration: route.duration,
-          negative: reportCounts.negative,
-          helpful: reportCounts.helpful,
-          streetlights: streetlightCounts,
+          return {
+            id: index,
+            coordinates,
+            distance: route.distance,
+            duration: route.duration,
+            negative: reportCounts.negative,
+            helpful: reportCounts.helpful,
+            lighting: lightingCounts,
+          }
         }
-      })
+      )
 
       setRoutes(formattedRoutes)
 
-      // Remove old route lines and markers.
+      // Remove previous route and lighting layers.
       routeLayersRef.current.forEach((layer) => {
         layer.remove()
       })
+
       routeLayersRef.current = []
+
+      if (lightingLayerRef.current) {
+        lightingLayerRef.current.remove()
+        lightingLayerRef.current = null
+      }
+
+      // Display mapped lighting information near the suggested route.
+      const suggestedRoute = formattedRoutes[0]
+
+      if (suggestedRoute.lighting?.nearbyFeatures.length) {
+        const lightingLayer = L.geoJSON(
+          {
+            type: 'FeatureCollection',
+            features: suggestedRoute.lighting.nearbyFeatures,
+          },
+          {
+            pointToLayer: (feature, latlng) =>
+              L.circleMarker(latlng, {
+                radius: 6,
+                color: '#b45309',
+                fillColor: '#fbbf24',
+                fillOpacity: 1,
+                weight: 2,
+              }),
+
+            style: (feature) => {
+              const lit = String(
+                feature.properties?.lit || ''
+              ).toLowerCase()
+
+              let color = '#94a3b8'
+
+              if (lit === 'yes') color = '#16a34a'
+              if (lit === 'no') color = '#dc2626'
+
+              return {
+                color,
+                weight: 5,
+                opacity: 0.85,
+              }
+            },
+
+            onEachFeature: (feature, layer) => {
+              const properties = feature.properties || {}
+              const lit = String(
+                properties.lit || ''
+              ).toLowerCase()
+
+              let label = 'Lighting information unknown'
+
+              if (properties.highway === 'street_lamp') {
+                label = 'Mapped streetlight location'
+              } else if (lit === 'yes') {
+                label = 'Road mapped with lit=yes'
+              } else if (lit === 'no') {
+                label = 'Road mapped with lit=no'
+              }
+
+              if (properties.name) {
+                label += `<br/>Road: ${properties.name}`
+              }
+
+              layer.bindPopup(label)
+            },
+          }
+        ).addTo(mapRef.current)
+
+        lightingLayerRef.current = lightingLayer
+      }
 
       // Draw route alternatives.
       formattedRoutes.forEach((route, index) => {
         const line = L.polyline(route.coordinates, {
           color: index === 0 ? '#e04a08' : '#64748b',
           weight: index === 0 ? 6 : 4,
-          opacity: index === 0 ? 0.9 : 0.65,
+          opacity: index === 0 ? 0.95 : 0.7,
           dashArray: index === 0 ? null : '8, 8',
         }).addTo(mapRef.current)
 
         line.bindPopup(
           `Route ${index + 1}<br/>` +
-            `Distance: ${formatDistance(route.distance)}<br/>` +
-            `Duration: ${formatDuration(route.duration)}<br/>` +
-            `Mapped streetlights within ${STREETLIGHT_RADIUS_METERS}m: ${
-              route.streetlights?.total ?? 'Unavailable'
-            }`
+          `Distance: ${formatDistance(route.distance)}<br/>` +
+          `Duration: ${formatDuration(route.duration)}`
         )
 
         routeLayersRef.current.push(line)
@@ -504,10 +586,15 @@ export default function SaferRoute({ onClose }) {
         formattedRoutes.flatMap((route) => route.coordinates)
       )
 
-      mapRef.current.fitBounds(bounds, { padding: [35, 35] })
+      mapRef.current.fitBounds(bounds, {
+        padding: [35, 35],
+      })
     } catch (err) {
       console.error('Route search error:', err)
-      setError(err.message || 'Something went wrong while finding routes.')
+
+      setError(
+        err.message || 'Something went wrong while finding routes.'
+      )
     } finally {
       setLoading(false)
     }
@@ -518,7 +605,9 @@ export default function SaferRoute({ onClose }) {
       <div className="safer-route-header">
         <div>
           <h2>Safer Route Suggestions</h2>
-          <p>Compare routes using mapped lighting and community reports.</p>
+          <p>
+            Compare routes using mapped lighting and community reports.
+          </p>
         </div>
 
         <button type="button" onClick={onClose}>
@@ -528,29 +617,39 @@ export default function SaferRoute({ onClose }) {
 
       <form className="safer-route-form" onSubmit={findRoutes}>
         <label htmlFor="route-start">Starting point</label>
+
         <input
           id="route-start"
           type="text"
           value={start}
           onChange={(event) => setStart(event.target.value)}
           placeholder="e.g. Ajmer Junction"
+          required
         />
 
         <label htmlFor="route-destination">Destination</label>
+
         <input
           id="route-destination"
           type="text"
           value={destination}
           onChange={(event) => setDestination(event.target.value)}
           placeholder="e.g. Ana Sagar Lake, Ajmer"
+          required
         />
 
-        <button type="submit" disabled={loading}>
-          {loading ? 'Finding routes...' : 'Find Routes'}
+        <button type="submit" disabled={loading || !lightingData}>
+          {loading
+            ? 'Finding routes...'
+            : !lightingData
+              ? 'Loading lighting data...'
+              : 'Find Routes'}
         </button>
       </form>
 
-      {error && <p className="error-message">⚠️ {error}</p>}
+      {error && (
+        <p className="error-message">⚠️ {error}</p>
+      )}
 
       <div
         ref={mapElement}
@@ -565,11 +664,14 @@ export default function SaferRoute({ onClose }) {
       />
 
       <div className="lighting-legend">
-        <p><strong>Lighting data:</strong> {lightingStatus}</p>
-        <p>🟡 Mapped streetlight location</p>
+        <p>
+          <strong>Lighting data:</strong> {lightingStatus}
+        </p>
+
+        <p>🟡 Mapped individual streetlight point</p>
         <p>🟢 Road mapped with lit=yes</p>
         <p>🔴 Road mapped with lit=no</p>
-        <p>⚪ Grey road: lighting information unknown</p>
+        <p>⚪ Road lighting information unknown</p>
       </div>
 
       {routes.length > 0 && (
@@ -577,12 +679,15 @@ export default function SaferRoute({ onClose }) {
           <h3>Available route options</h3>
 
           <p>
-            Orange line = first suggested route. Grey dashed lines =
-            alternative routes.
+            Orange line = first suggested route.
+            Grey dashed lines = alternative routes.
           </p>
 
           {routes.map((route, index) => (
-            <article className="route-result-card" key={route.id}>
+            <article
+              className="route-result-card"
+              key={route.id}
+            >
               <h4>
                 {index === 0
                   ? 'Suggested Route'
@@ -599,16 +704,36 @@ export default function SaferRoute({ onClose }) {
                 {formatDuration(route.duration)}
               </p>
 
-              {route.streetlights ? (
-  <>
-    <p><strong>Mapped road segments nearby:</strong> {route.streetlights.total}</p>
-    <p><strong>Mapped as lit:</strong> {route.streetlights.lit}</p>
-    <p><strong>Mapped as unlit:</strong> {route.streetlights.unlit}</p>
-    <p><strong>Lighting unknown:</strong> {route.streetlights.unknown}</p>
-  </>
-) : (
-  <p>Lighting data unavailable</p>
-)}
+              {route.lighting ? (
+                <>
+                  <p>
+                    <strong>Mapped road segments nearby:</strong>{' '}
+                    {route.lighting.totalRoadSegments}
+                  </p>
+
+                  <p>
+                    <strong>Roads mapped as lit:</strong>{' '}
+                    {route.lighting.lit}
+                  </p>
+
+                  <p>
+                    <strong>Roads mapped as unlit:</strong>{' '}
+                    {route.lighting.unlit}
+                  </p>
+
+                  <p>
+                    <strong>Roads with unknown lighting:</strong>{' '}
+                    {route.lighting.unknown}
+                  </p>
+
+                  <p>
+                    <strong>Individual mapped streetlight points:</strong>{' '}
+                    {route.lighting.streetlightPoints}
+                  </p>
+                </>
+              ) : (
+                <p>Lighting data unavailable.</p>
+              )}
 
               <p>
                 <strong>Nearby negative reports:</strong>{' '}
@@ -631,13 +756,17 @@ export default function SaferRoute({ onClose }) {
 
       <div className="route-disclaimer">
         <strong>Important safety note</strong>
+
         <p>
-          Streetlight counts are based only on mapped OpenStreetMap
-          locations within 100 metres of each route. They do not confirm
-          that lights are installed, working, or switched on at the time
-          of travel. Missing map data does not mean a road is unlit.
-          Community reports may also be incomplete or outdated. These
-          routes are not certified safe routes.
+          Lighting information is based on mapped OpenStreetMap road
+          segments within 100 metres of each route. A road marked
+          lit=yes is not proof that its lights are installed, working,
+          or switched on at the time of travel. A road marked lit=no
+          reflects mapped information, not a live inspection.
+          Unknown means lighting information is not available in the
+          map data. Individual streetlight points are counted separately.
+          Community reports may be incomplete or outdated. These are
+          route suggestions, not certified safe routes.
         </p>
       </div>
     </section>

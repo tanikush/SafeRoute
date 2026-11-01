@@ -12,6 +12,7 @@ import NearbyHelp from './components/NearbyHelp'
 import ReportProblem from './components/ReportProblem'
 import CommunitySafetyMap from './components/CommunitySafetyMap'
 import SaferRoute from './components/SaferRoute'
+import EmergencySiren from './components/EmergencySiren'
 
 function App() {
   const [showReport, setShowReport] = useState(false)
@@ -26,6 +27,8 @@ function App() {
   const [showJourney, setShowJourney] = useState(false)
   const [lateAlerts, setLateAlerts] = useState([])
   const [dismissedAlertIds, setDismissedAlertIds] = useState([])
+  const [showCommunityMap, setShowCommunityMap] = useState(false)
+  const [showNearbyHelp, setShowNearbyHelp] = useState(false)
 
   const isSharedJourney =
     window.location.pathname.startsWith('/shared-journey/')
@@ -238,7 +241,7 @@ function App() {
       footer: 'المعلومات لا تضمن سلامتك.',
       language: 'اللغة',
       dark: '🌙 داكن',
-      light: '☀️ فاتح',
+      light: '🌙 فاتح',
     },
     zh: {
       subtitle: '安全第一',
@@ -419,6 +422,7 @@ function App() {
           </button>
 
           <button onClick={handleLogout}>Logout</button>
+          <EmergencySiren />
         </div>
       </header>
 
@@ -493,9 +497,16 @@ function App() {
               <span className="feature-icon">🧭</span>
               <h3>{t.route}</h3>
               <p>{t.routeDesc}</p>
-              <button onClick={() => setShowSaferRoute(true)}>
-  {t.routeBtn} →
-</button>
+              <button
+                onClick={() => {
+                  setShowSaferRoute(true)
+                  setShowNearbyHelp(false)
+                  setShowJourney(false)
+                  setShowReport(false)
+                }}
+              >
+                {t.routeBtn} →
+              </button>
             </article>
 
             <article className="feature help-card">
@@ -503,11 +514,19 @@ function App() {
               <h3>{t.help}</h3>
               <p>{t.helpDesc}</p>
               <button
-                onClick={() =>
-                  document.getElementById('nearby-help')?.scrollIntoView({
-                    behavior: 'smooth',
-                  })
-                }
+                onClick={() => {
+                  setShowNearbyHelp(true)
+                  setShowSaferRoute(false)
+                  setShowJourney(false)
+                  setShowReport(false)
+
+                  setTimeout(() => {
+                    document.getElementById('nearby-help')?.scrollIntoView({
+                      behavior: 'smooth',
+                      block: 'start',
+                    })
+                  }, 100)
+                }}
               >
                 {t.helpBtn} →
               </button>
@@ -517,7 +536,14 @@ function App() {
               <span className="feature-icon">📍</span>
               <h3>{t.journey}</h3>
               <p>{t.journeyDesc}</p>
-              <button onClick={() => setShowJourney(true)}>
+              <button
+                onClick={() => {
+                  setShowJourney(true)
+                  setShowSaferRoute(false)
+                  setShowNearbyHelp(false)
+                  setShowReport(false)
+                }}
+              >
                 {t.journeyBtn} →
               </button>
             </article>
@@ -526,28 +552,62 @@ function App() {
               <span className="feature-icon">📝</span>
               <h3>{t.report}</h3>
               <p>{t.reportDesc}</p>
-              <button onClick={() => setShowReport(true)}>
+              <button
+                onClick={() => {
+                  setShowReport(true)
+                  setShowCommunityMap(true)
+                  setShowSaferRoute(false)
+                  setShowNearbyHelp(false)
+                  setShowJourney(false)
+
+                  setTimeout(() => {
+                    document.getElementById('report-section')?.scrollIntoView({
+                      behavior: 'smooth',
+                      block: 'start',
+                    })
+                  }, 100)
+                }}
+              >
                 {t.reportBtn} →
               </button>
             </article>
           </section>
-           
-          {showSaferRoute && (
-  <SaferRoute onClose={() => setShowSaferRoute(false)} />
-)}
 
-          {showReport && (
-            <ReportProblem onClose={() => setShowReport(false)} />
+          {showSaferRoute && (
+            <SaferRoute
+              onClose={() => setShowSaferRoute(false)}
+            />
           )}
 
-          <CommunitySafetyMap />
+          {showNearbyHelp && (
+            <section id="nearby-help" className="journey-container">
+              <NearbyHelp />
+              <button
+                type="button"
+                className="journey-close"
+                onClick={() => setShowNearbyHelp(false)}
+              >
+                ✕ Close
+              </button>
+            </section>
+          )}
 
-          {/* Only admins can see the report review dashboard */}
-          {adminChecked && isAdmin && <AdminReports />}
+          {showReport && (
+            <section id="report-section">
+              <ReportProblem
+                onClose={() => {
+                  setShowReport(false)
+                  setShowCommunityMap(false)
+                }}
+              />
 
-          <section id="nearby-help" className="journey-container">
-            <NearbyHelp />
-          </section>
+              {showCommunityMap && <CommunitySafetyMap />}
+
+              {adminChecked && isAdmin && (
+                <AdminReports />
+              )}
+            </section>
+          )}
 
           {showJourney && (
             <section className="journey-container">
