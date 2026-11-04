@@ -289,51 +289,101 @@ export default function SaferRoute({ onClose }) {
     let active = true
 
     async function loadLightingData() {
-      try {
-        const response = await fetch(
-          '/data/ajmer-lighting.geojson'
-        )
+  try {
+    setLightingStatus('Loading OpenStreetMap lighting data...')
+    console.log('SafeRoute: Fetching lighting data from Overpass...')
+    const query = `
+      [out:json][timeout:25];
+      (
+        node["highway"="street_lamp"](around:5000,26.4499,74.6399);
+        way["highway"]["lit"](around:5000,26.4499,74.6399);
+      );
+      out geom;
+    `
 
-        if (!response.ok) {
-          throw new Error('Could not load lighting GeoJSON.')
-        }
-
-        const geojson = await response.json()
-
-        if (
-          !Array.isArray(geojson.features)
-        ) {
-          throw new Error('Invalid GeoJSON FeatureCollection.')
-        }
-
-        if (!active) return
-
-        setLightingData(geojson)
-
-        const roadCount = geojson.features.filter(
-          (feature) =>
-            ['LineString', 'MultiLineString'].includes(
-              feature.geometry?.type
-            ) && feature.properties?.highway
-        ).length
-
-        const streetlightCount = geojson.features.filter(
-          (feature) =>
-            feature.geometry?.type === 'Point' &&
-            feature.properties?.highway === 'street_lamp'
-        ).length
-
-        setLightingStatus(
-          `${roadCount.toLocaleString()} mapped road segments and ${streetlightCount} individual streetlight points loaded`
-        )
-      } catch (err) {
-        console.error('Lighting data error:', err)
-
-        if (active) {
-          setLightingStatus('Lighting data unavailable')
-        }
+    const response = await fetch(
+      'https://overpass.private.coffee/api/interpreter',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ data: query }),
       }
+    )
+
+    if (!response.ok) {
+      throw new Error(`Overpass API error: ${response.status}`)
     }
+
+    const osmData = await response.json()
+
+    const features = osmData.elements
+      .map((element) => {
+        const properties = element.tags || {}
+
+        if (element.type === 'node') {
+          return {
+            type: 'Feature',
+            properties,
+            geometry: {
+              type: 'Point',
+              coordinates: [element.lon, element.lat],
+            },
+          }
+        }
+
+        if (element.type === 'way' && element.geometry?.length) {
+          return {
+            type: 'Feature',
+            properties,
+            geometry: {
+              type: 'LineString',
+              coordinates: element.geometry.map((point) => [
+                point.lon,
+                point.lat,
+              ]),
+            },
+          }
+        }
+
+        return null
+      })
+      .filter(Boolean)
+
+    if (!active) return
+
+    const geojson = {
+      type: 'FeatureCollection',
+      features,
+    }
+
+    setLightingData(geojson)
+
+    const roadCount = features.filter(
+      (feature) =>
+        feature.geometry.type === 'LineString' &&
+        feature.properties.highway
+    ).length
+
+    const streetlightCount = features.filter(
+      (feature) =>
+        feature.geometry.type === 'Point' &&
+        feature.properties.highway === 'street_lamp'
+    ).length
+
+    setLightingStatus(
+      `${roadCount} mapped road segments and ${streetlightCount} streetlight points loaded`
+    )
+  } catch (err) {
+    console.error('Lighting data error:', err)
+
+    if (active) {
+      setLightingData(null)
+      setLightingStatus('Lighting data unavailable')
+    }
+  }
+}
 
     loadLightingData()
 
