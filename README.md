@@ -4,6 +4,9 @@
 
 SafeRoute brings together journey planning, community safety reports, nearby assistance and emergency support in one place.
 
+<img width="1912" height="888" alt="01-dashboard" src="https://github.com/user-attachments/assets/2361f1a1-e158-4840-9fea-425340a4752f" />
+
+
 ## ✨ Features
 
 - **🆘 SOS Assistance** – Retrieves GPS location and prepares a WhatsApp emergency message for a trusted contact.
