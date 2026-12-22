@@ -13,6 +13,7 @@ import ReportProblem from './components/ReportProblem'
 import CommunitySafetyMap from './components/CommunitySafetyMap'
 import SaferRoute from './components/SaferRoute'
 import EmergencySiren from './components/EmergencySiren'
+import StreetLighting from './components/StreetLighting'
 
 function App() {
   const [showReport, setShowReport] = useState(false)
@@ -29,6 +30,7 @@ function App() {
   const [dismissedAlertIds, setDismissedAlertIds] = useState([])
   const [showCommunityMap, setShowCommunityMap] = useState(false)
   const [showNearbyHelp, setShowNearbyHelp] = useState(false)
+  const [showStreetLighting, setShowStreetLighting] = useState(false)
 
   const isSharedJourney =
     window.location.pathname.startsWith('/shared-journey/')
@@ -571,6 +573,23 @@ function App() {
                 {t.reportBtn} →
               </button>
             </article>
+
+            <article className="feature">
+  <span className="feature-icon">💡</span>
+  <h3>Street Lighting</h3>
+  <p>Report faulty streetlights and view lighting issues in your community.</p>
+  <button
+    onClick={() => {
+      setShowStreetLighting(true)
+      setShowSaferRoute(false)
+      setShowNearbyHelp(false)
+      setShowJourney(false)
+      setShowReport(false)
+    }}
+  >
+    Check Street Lighting →
+  </button>
+</article>
           </section>
 
           {showSaferRoute && (
@@ -578,6 +597,20 @@ function App() {
               onClose={() => setShowSaferRoute(false)}
             />
           )}
+
+          {showStreetLighting && (
+  <section className="journey-container">
+    <button
+      type="button"
+      className="journey-close"
+      onClick={() => setShowStreetLighting(false)}
+    >
+      ✕ Close
+    </button>
+
+    <StreetLighting />
+  </section>
+)}
 
           {showNearbyHelp && (
             <section id="nearby-help" className="journey-container">

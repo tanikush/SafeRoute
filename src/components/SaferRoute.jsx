@@ -302,21 +302,38 @@ export default function SaferRoute({ onClose }) {
     `
 
     const response = await fetch(
-      'https://overpass.private.coffee/api/interpreter',
+      'https://overpass-api.de/api/interpreter',
       {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
+          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+          Accept: 'application/json',
         },
-        body: new URLSearchParams({ data: query }),
+        body: new URLSearchParams({ data: query }).toString(),
+        signal: AbortSignal.timeout(20000),
       }
     )
 
     if (!response.ok) {
-      throw new Error(`Overpass API error: ${response.status}`)
+      throw new Error(`Overpass API error: HTTP ${response.status}`)
     }
 
-    const osmData = await response.json()
+    // Overpass may return an XML error document instead of JSON.
+    // Read as text first so that this failure does not crash JSON parsing.
+    const responseText = await response.text()
+    let osmData
+
+    try {
+      osmData = JSON.parse(responseText)
+    } catch {
+      throw new Error(
+        'Overpass returned a non-JSON response. Lighting data is unavailable right now.'
+      )
+    }
+
+    if (!Array.isArray(osmData.elements)) {
+      throw new Error('Overpass response did not contain map elements.')
+    }
 
     const features = osmData.elements
       .map((element) => {
@@ -440,12 +457,8 @@ export default function SaferRoute({ onClose }) {
       return
     }
 
-    if (!lightingData) {
-      setError(
-        'Lighting data is still loading or unavailable. Please wait and try again.'
-      )
-      return
-    }
+    // Lighting is optional enrichment. Route finding must still work
+    // when the external Overpass service is unavailable.
 
     setLoading(true)
 
@@ -688,12 +701,8 @@ export default function SaferRoute({ onClose }) {
           required
         />
 
-        <button type="submit" disabled={loading || !lightingData}>
-          {loading
-            ? 'Finding routes...'
-            : !lightingData
-              ? 'Loading lighting data...'
-              : 'Find Routes'}
+        <button type="submit" disabled={loading}>
+          {loading ? 'Finding routes...' : 'Find Routes'}
         </button>
       </form>
 

@@ -1,3 +1,4 @@
+
 import { useEffect, useState } from 'react'
 import {
   MapContainer,
@@ -11,9 +12,9 @@ import 'leaflet/dist/leaflet.css'
 const DEFAULT_POSITION = [26.4499, 74.6399]
 
 const OVERPASS_SERVERS = [
-  'https://overpass-api.de/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
-  'https://overpass.private.coffee/api/interpreter'
+  'https://overpass-api.de/api/interpreter'
 ]
 
 function LocationUpdater({ position }) {
@@ -28,7 +29,7 @@ function LocationUpdater({ position }) {
 
 async function searchNearbyPlaces(lat, lng) {
   const query = `
-    [out:json][timeout:15];
+    [out:json][timeout:20];
     (
       node(around:5000,${lat},${lng})[amenity~"^(police|hospital|clinic)$"];
       way(around:5000,${lat},${lng})[amenity~"^(police|hospital|clinic)$"];
@@ -41,25 +42,43 @@ async function searchNearbyPlaces(lat, lng) {
 
   for (const endpoint of OVERPASS_SERVERS) {
     const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), 12000)
+    const timeoutId = setTimeout(
+      () => controller.abort(),
+      15000
+    )
 
     try {
       const response = await fetch(endpoint, {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'
+          'Content-Type':
+            'application/x-www-form-urlencoded;charset=UTF-8',
+          Accept: 'application/json'
         },
-        body: new URLSearchParams({ data: query }),
+        body: new URLSearchParams({
+          data: query
+        }).toString(),
         signal: controller.signal
       })
 
       if (!response.ok) {
-        throw new Error(`Server returned ${response.status}`)
+        throw new Error(`HTTP ${response.status}`)
       }
 
-      const data = await response.json()
+      const responseText = await response.text()
+      let data
 
-      return (data.elements || [])
+      try {
+        data = JSON.parse(responseText)
+      } catch {
+        throw new Error('Invalid response from map server')
+      }
+
+      if (!Array.isArray(data.elements) || data.remark) {
+        throw new Error('Map server returned incomplete data')
+      }
+
+      return data.elements
         .map((item) => {
           const type = item.tags?.amenity
 
@@ -73,27 +92,31 @@ async function searchNearbyPlaces(lat, lng) {
                   ? 'Unnamed hospital'
                   : 'Unnamed clinic'),
             type,
-            lat: item.lat ?? item.center?.lat,
-            lng: item.lon ?? item.center?.lon
+            lat: Number(item.lat ?? item.center?.lat),
+            lng: Number(item.lon ?? item.center?.lon)
           }
         })
         .filter(
           (place) =>
+            ['police', 'hospital', 'clinic'].includes(place.type) &&
             Number.isFinite(place.lat) &&
             Number.isFinite(place.lng)
         )
     } catch (error) {
       lastError = error
-      console.warn(`Map server failed: ${endpoint}`, error.message)
+      console.warn(
+        `Overpass server failed: ${endpoint}`,
+        error.message
+      )
     } finally {
       clearTimeout(timeoutId)
     }
   }
 
   throw new Error(
-    `'Live map data is unavailable right now. Use the Google Maps links below to find nearby help.'. ${
-      lastError?.message || 'Please try again later.'
-    }`
+    lastError?.name === 'AbortError'
+      ? 'Map search timed out. Please try again.'
+      : 'Live map data is temporarily unavailable.'
   )
 }
 
@@ -102,20 +125,20 @@ export default function NearbyHelp() {
   const [places, setPlaces] = useState([])
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState(
-    'Ajmer demo location. Click the button to find nearby help.'
+    'Showing Ajmer demo location. Click below to find help near you.'
   )
 
   async function findHelp() {
     if (!navigator.geolocation) {
       setMessage(
-        'Location is not supported by your browser. You can still use Google Maps below.'
+        'Location is not supported by your browser. Use Google Maps below.'
       )
       return
     }
 
     setLoading(true)
     setPlaces([])
-    setMessage('Getting your location and searching nearby help...')
+    setMessage('Getting your location...')
 
     navigator.geolocation.getCurrentPosition(
       async ({ coords }) => {
@@ -125,25 +148,37 @@ export default function NearbyHelp() {
         setPosition([lat, lng])
 
         try {
+          setMessage('Searching nearby police stations and hospitals...')
+
           const results = await searchNearbyPlaces(lat, lng)
 
           setPlaces(results)
+
           setMessage(
             results.length
-              ? `Found ${results.length} mapped places within about 5 km.`
-              : 'No mapped police stations, hospitals or clinics found within about 5 km. Try Google Maps below.'
+              ? `Found ${results.length} mapped places within approximately 5 km.`
+              : 'No mapped places found within 5 km. Try Google Maps below.'
           )
         } catch (error) {
+          console.error('Nearby Help error:', error)
+
           setMessage(
-            `${error.message} Use the Google Maps links below to search for help.`
+            'Live map data is temporarily unavailable. Use Google Maps below.'
           )
         } finally {
           setLoading(false)
         }
       },
       (error) => {
+        const reason =
+          error.code === 1
+            ? 'Location permission denied.'
+            : error.code === 3
+              ? 'Location request timed out.'
+              : 'Could not detect your location.'
+
         setMessage(
-          `Could not get your location: ${error.message}. Allow location access or use Google Maps below.`
+          `${reason} Allow location access or use Google Maps below.`
         )
         setLoading(false)
       },
@@ -155,19 +190,45 @@ export default function NearbyHelp() {
     )
   }
 
+  const [lat, lng] = position
+
+  const mapLinks = [
+    {
+      label: '🚔 Find nearby police stations',
+      url: `https://www.google.com/maps/search/police+station/@${lat},${lng},14z`
+    },
+    {
+      label: '🏥 Find nearby hospitals',
+      url: `https://www.google.com/maps/search/hospital/@${lat},${lng},14z`
+    },
+    {
+      label: 'Find nearby clinics',
+      url: `https://www.google.com/maps/search/clinic/@${lat},${lng},14z`
+    }
+  ]
+
   return (
     <section className="journey-container">
       <h2>Find Help Nearby</h2>
 
-      <p role="status">{message}</p>
+      <p role="status" aria-live="polite">
+        {message}
+      </p>
 
-      <button onClick={findHelp} disabled={loading}>
-        {loading ? 'Searching...' : '📍 Use My Location & Find Help'}
+      <button
+        type="button"
+        onClick={findHelp}
+        disabled={loading}
+      >
+        {loading
+          ? 'Searching...'
+          : '📍 Use My Location & Find Help'}
       </button>
 
       <MapContainer
         center={DEFAULT_POSITION}
         zoom={13}
+        scrollWheelZoom={true}
         style={{
           height: '350px',
           width: '100%',
@@ -183,7 +244,9 @@ export default function NearbyHelp() {
         />
 
         <Marker position={position}>
-          <Popup>Your current or demo location</Popup>
+          <Popup>
+            Your current or demo location
+          </Popup>
         </Marker>
 
         {places.map((place) => (
@@ -199,7 +262,7 @@ export default function NearbyHelp() {
               <a
                 href={`https://www.google.com/maps/dir/?api=1&destination=${place.lat},${place.lng}`}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
               >
                 Get directions
               </a>
@@ -208,39 +271,46 @@ export default function NearbyHelp() {
         ))}
       </MapContainer>
 
-      <p>
-        <a
-          href={`https://www.google.com/maps/search/police+station/@${position[0]},${position[1]},14z`}
-          target="_blank"
-          rel="noreferrer"
-        >
-          🚔 Find nearby police stations
-        </a>
-      </p>
+      {places.length > 0 && (
+        <div>
+          <h3>Nearby Help Locations</h3>
 
-      <p>
-        <a
-          href={`https://www.google.com/maps/search/hospital/@${position[0]},${position[1]},14z`}
-          target="_blank"
-          rel="noreferrer"
-        >
-          🏥 Find nearby hospitals
-        </a>
-      </p>
+          {places.map((place) => (
+            <p key={place.id}>
+              <strong>{place.name}</strong>
+              {' — '}
+              {place.type}
+              {' '}
+              <a
+                href={`https://www.google.com/maps/dir/?api=1&destination=${place.lat},${place.lng}`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Get directions
+              </a>
+            </p>
+          ))}
+        </div>
+      )}
 
-      <p>
-        <a
-          href={`https://www.google.com/maps/search/clinic/@${position[0]},${position[1]},14z`}
-          target="_blank"
-          rel="noreferrer"
-        >
-          Find nearby clinics
-        </a>
-      </p>
+      <h3>Search on Google Maps</h3>
+
+      {mapLinks.map((link) => (
+        <p key={link.label}>
+          <a
+            href={link.url}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {link.label}
+          </a>
+        </p>
+      ))}
 
       <small>
-        OpenStreetMap data may be incomplete or outdated. Verify locations
-        before travelling. For immediate emergency help in India, call 112.
+        OpenStreetMap data may be incomplete or outdated.
+        Verify locations before travelling.
+        For immediate emergency help in India, call 112.
         This app is not an emergency-response service.
       </small>
     </section>
