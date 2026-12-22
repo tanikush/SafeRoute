@@ -1,6 +1,6 @@
 # 🛡️ SafeRoute — Community-Powered Women's Safety Platform
 
-**Plan your journey. Stay connected. Make informed travel decisions.**
+**Plan your journey Stay connected make informed travel decisions.**
 
 SafeRoute is a web-based women's safety platform designed to help users make more informed travel decisions through community-reported safety information, route suggestions, nearby assistance discovery, and journey sharing with trusted contacts.
 
