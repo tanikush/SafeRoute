@@ -1,81 +1,66 @@
 # 🛡️ SafeRoute
 
-**A community-powered women's safety platform that helps users make more informed travel decisions.**
+![CI](https://github.com/tanikush/SafeRoute/actions/workflows/ci.yml/badge.svg)
 
-SafeRoute brings together journey planning, community safety reports, nearby assistance and emergency support in one place.
+**A community-powered women's safety web app that helps users make more informed travel decisions.**
 
-<img width="1912" height="888" alt="01-dashboard" src="https://github.com/user-attachments/assets/2361f1a1-e158-4840-9fea-425340a4752f" />
+🔗 **Live app:** ADD-YOUR-VERCEL-LINK
+🎥 **Demo video:** ADD-YOUR-YOUTUBE-LINK
 
+<img width="1912" height="888" alt="SafeRoute dashboard" src="https://github.com/user-attachments/assets/2361f1a1-e158-4840-9fea-425340a4752f" />
+
+## 💡 Problem
+
+A map shows the fastest way, but not whether the road is lit, whether anyone reported a problem there, or whether someone you trust knows you are on the way.
 
 ## ✨ Features
 
-- **🆘 SOS Assistance** – Retrieves GPS location and prepares a WhatsApp emergency message for a trusted contact.
-- **🧭 Safer Route** – Explore routes using OpenStreetMap and community safety information.
-- **💡 Street Lighting Monitor** – Report faulty streetlights and view community reports with verification status.
-- **📝 Community Reports** – Report dark streets, blocked paths and other safety concerns.
-- **🤝 Trusted Contacts** – Save and manage emergency contacts.
-- **📍 Journey Sharing** – Share journey details with trusted people.
-- **⚠️ Late Journey Alerts** – Get alerts for overdue journeys.
-- **🔊 Emergency Siren** – Activate a browser-based emergency sound.
-- **🏥 Nearby Help** – Find nearby police stations and hospitals.
-- **🌐 Multi-language Support** – Available in six languages.
-- **🌙 Dark Mode** – Switch between light and dark themes.
+- **🆘 SOS** – Gets your location and prepares a WhatsApp message for a trusted contact.
+- **🧭 Safer Route** – Orders route options by community reports, roads tagged as lit, then travel time.
+- **💡 Street Lighting Monitor** – Shows reported broken streetlights and their review status.
+- **📝 Community Reports** – Report dark streets, blocked paths and helpful places; admins review them.
+- **🤝 Trusted Contacts** – Save emergency contacts.
+- **📍 Journey Sharing** – Share a link showing your last saved location while the app is open.
+- **⚠️ Late Journey Alert** – In-app warning when a journey is overdue.
+- **🔊 Siren** and **🏥 Nearby Help** – Loud alarm, plus nearby police stations and hospitals.
+- **🌐 Dashboard in six languages** and **🌙 dark mode**.
 
 ## 🧰 Tech Stack
 
-- React.js
-- Vite
-- Supabase
-- JavaScript
-- Leaflet
-- OpenStreetMap
-- OSRM
-- Nominatim
+React, Vite, Supabase, Leaflet, OpenStreetMap, OSRM, Nominatim, Overpass API, Turf.js
+
+## ⚙️ DevOps
+
+- **CI (GitHub Actions):** install, lint, build, Docker image build and smoke test on pushes to `main` and on pull requests.
+- **Docker:** multi-stage build served by nginx, with a health check.
+- **CD:** Vercel deploys automatically from `main`.
 
 ## 🚀 Run Locally
-
-**1. Clone the repository**
 
 ```bash
 git clone https://github.com/tanikush/SafeRoute.git
 cd SafeRoute
-```
-
-**2. Install dependencies**
-
-```bash
+cp .env.example .env   # add your Supabase URL and publishable key
 npm install
-```
-
-**3. Configure environment variables**
-
-Create a `.env` file in the project root:
-
-```env
-VITE_SUPABASE_URL=your_supabase_url
-VITE_SUPABASE_PUBLISHABLE_KEY=your_supabase_publishable_key
-```
-
-**4. Start the application**
-
-```bash
 npm run dev
 ```
 
-Open the local URL displayed in your terminal.
+### With Docker
+
+```bash
+docker compose up --build
+```
+
+Open http://localhost:8080
+
+> You need a Supabase project with the tables `trusted_contacts`, `journeys`, `safety_reports`, `app_admins` and the functions `get_shared_journey`, `review_safety_report`.
+
+## 🔭 Next Steps
+
+- Notify trusted contacts automatically when a journey is overdue
+- Walking routes
+- Richer safety scoring
 
 ## ⚠️ Important Note
 
-SafeRoute is a safety-support prototype, not an emergency response service.
-
-- Route suggestions do not guarantee a safe journey.
-- Community reports may be outdated or unverified.
-- Streetlight reports do not confirm actual physical conditions.
-- SOS prepares a sharing message; it does not automatically contact emergency services.
-- Location-based features require appropriate browser permissions.
-
-In an immediate emergency in India, call **112**.
-
-
-
-**Built to make everyday journeys more informed and connected.**
+SafeRoute is a prototype, not an emergency service. Route suggestions do not guarantee safety, community reports may be outdated, and SOS does not contact emergency services. In an emergency in India, call **112**.
