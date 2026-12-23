@@ -1,4 +1,3 @@
-# 🛡️ SafeRoute
 
 ![CI](https://github.com/tanikush/SafeRoute/actions/workflows/ci.yml/badge.svg)
 
@@ -7,7 +6,9 @@
 🔗 **Live app:** ADD-YOUR-VERCEL-LINK
 🎥 **Demo video:** ADD-YOUR-YOUTUBE-LINK
 
-<img width="1912" height="888" alt="SafeRoute dashboard" src="https://github.com/user-attachments/assets/2361f1a1-e158-4840-9fea-425340a4752f" />
+<!-- <img width="1912" height="888" alt="SafeRoute dashboard" src="https://github.com/user-attachments/assets/2361f1a1-e158-4840-9fea-425340a4752f" /> -->
+<img width="1917" height="992" alt="Screenshot 2026-12-23 112734" src="https://github.com/user-attachments/assets/44a755a3-ea3a-41a5-90f2-885fb8636112" />
+
 
 ## 💡 Problem
 
