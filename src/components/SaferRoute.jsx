@@ -233,6 +233,77 @@ function getLightingAlongRoute(routeCoordinates, geojson) {
   }
 }
 
+const OVERPASS_SERVERS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+]
+
+// Load every road and streetlight within 100 m of the given routes.
+async function loadLighting(routeLines) {
+  const around = routeLines.map((line) => {
+    const step = Math.max(1, Math.ceil(line.length / 150))
+    const points = line.filter(
+      (_, i) => i % step === 0 || i === line.length - 1
+    )
+    return `around:${LIGHTING_RADIUS_METERS},${points.flat().join(',')}`
+  })
+
+  const query = `[out:json][timeout:25];(${around
+    .map((a) => `way["highway"](${a});node["highway"="street_lamp"](${a});`)
+    .join('')});out geom;`
+
+  for (const endpoint of OVERPASS_SERVERS) {
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        body: new URLSearchParams({ data: query }),
+        signal: AbortSignal.timeout(20000),
+      })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+
+      const data = await response.json()
+      if (!Array.isArray(data.elements) || data.remark) {
+        throw new Error('Incomplete map data')
+      }
+
+      const features = data.elements
+        .filter((e) => e.type === 'node' || e.geometry?.length > 1)
+        .map((e) => ({
+          type: 'Feature',
+          properties: e.tags || {},
+          geometry:
+            e.type === 'node'
+              ? { type: 'Point', coordinates: [e.lon, e.lat] }
+              : {
+                  type: 'LineString',
+                  coordinates: e.geometry.map((p) => [p.lon, p.lat]),
+                },
+        }))
+
+      return { type: 'FeatureCollection', features }
+    } catch (error) {
+      console.warn(`Lighting server failed: ${endpoint}`, error.message)
+    }
+  }
+
+  return null
+}
+
+// Fewer reported problems first, then more roads tagged lit, then faster.
+function compareRoutes(a, b) {
+  const litShare = (route) =>
+    route.lighting?.totalRoadSegments
+      ? route.lighting.lit / route.lighting.totalRoadSegments
+      : 0
+
+  return (
+    a.negative - b.negative ||
+    litShare(b) - litShare(a) ||
+    a.duration - b.duration
+  )
+}
+
 function formatDistance(meters) {
   return meters >= 1000
     ? `${(meters / 1000).toFixed(1)} km`
@@ -262,12 +333,11 @@ export default function SaferRoute({ onClose }) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [reports, setReports] = useState([])
-  const [lightingData, setLightingData] = useState(null)
   const [lightingStatus, setLightingStatus] = useState(
-    'Loading mapped road-lighting data...'
+    'Search a route to load lighting data'
   )
 
-  // Initialize map and load GeoJSON.
+  // Initialize map.
   useEffect(() => {
     if (!mapElement.current || mapRef.current) return
 
@@ -286,126 +356,7 @@ export default function SaferRoute({ onClose }) {
 
     mapRef.current = map
 
-    let active = true
-
-    async function loadLightingData() {
-  try {
-    setLightingStatus('Loading OpenStreetMap lighting data...')
-    console.log('SafeRoute: Fetching lighting data from Overpass...')
-    const query = `
-      [out:json][timeout:25];
-      (
-        node["highway"="street_lamp"](around:5000,26.4499,74.6399);
-        way["highway"]["lit"](around:5000,26.4499,74.6399);
-      );
-      out geom;
-    `
-
-    const response = await fetch(
-      'https://overpass-api.de/api/interpreter',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-          Accept: 'application/json',
-        },
-        body: new URLSearchParams({ data: query }).toString(),
-        signal: AbortSignal.timeout(20000),
-      }
-    )
-
-    if (!response.ok) {
-      throw new Error(`Overpass API error: HTTP ${response.status}`)
-    }
-
-    // Overpass may return an XML error document instead of JSON.
-    // Read as text first so that this failure does not crash JSON parsing.
-    const responseText = await response.text()
-    let osmData
-
-    try {
-      osmData = JSON.parse(responseText)
-    } catch {
-      throw new Error(
-        'Overpass returned a non-JSON response. Lighting data is unavailable right now.'
-      )
-    }
-
-    if (!Array.isArray(osmData.elements)) {
-      throw new Error('Overpass response did not contain map elements.')
-    }
-
-    const features = osmData.elements
-      .map((element) => {
-        const properties = element.tags || {}
-
-        if (element.type === 'node') {
-          return {
-            type: 'Feature',
-            properties,
-            geometry: {
-              type: 'Point',
-              coordinates: [element.lon, element.lat],
-            },
-          }
-        }
-
-        if (element.type === 'way' && element.geometry?.length) {
-          return {
-            type: 'Feature',
-            properties,
-            geometry: {
-              type: 'LineString',
-              coordinates: element.geometry.map((point) => [
-                point.lon,
-                point.lat,
-              ]),
-            },
-          }
-        }
-
-        return null
-      })
-      .filter(Boolean)
-
-    if (!active) return
-
-    const geojson = {
-      type: 'FeatureCollection',
-      features,
-    }
-
-    setLightingData(geojson)
-
-    const roadCount = features.filter(
-      (feature) =>
-        feature.geometry.type === 'LineString' &&
-        feature.properties.highway
-    ).length
-
-    const streetlightCount = features.filter(
-      (feature) =>
-        feature.geometry.type === 'Point' &&
-        feature.properties.highway === 'street_lamp'
-    ).length
-
-    setLightingStatus(
-      `${roadCount} mapped road segments and ${streetlightCount} streetlight points loaded`
-    )
-  } catch (err) {
-    console.error('Lighting data error:', err)
-
-    if (active) {
-      setLightingData(null)
-      setLightingStatus('Lighting data unavailable')
-    }
-  }
-}
-
-    loadLightingData()
-
     return () => {
-      active = false
       map.remove()
       mapRef.current = null
       lightingLayerRef.current = null
@@ -495,6 +446,18 @@ export default function SaferRoute({ onClose }) {
         )
       }
 
+      setLightingStatus('Loading lighting data for these routes...')
+      const lightingData = await loadLighting(
+        routeData.routes.map((route) =>
+          route.geometry.coordinates.map(([lon, lat]) => [lat, lon])
+        )
+      )
+      setLightingStatus(
+        lightingData
+          ? 'Loaded from OpenStreetMap'
+          : 'Lighting data unavailable'
+      )
+
       const formattedRoutes = routeData.routes.map(
         (route, index) => {
           const coordinates = route.geometry.coordinates.map(
@@ -523,6 +486,7 @@ export default function SaferRoute({ onClose }) {
         }
       )
 
+      formattedRoutes.sort(compareRoutes)
       setRoutes(formattedRoutes)
 
       // Remove previous route and lighting layers.
@@ -738,7 +702,8 @@ export default function SaferRoute({ onClose }) {
           <h3>Available route options</h3>
 
           <p>
-            Orange line = first suggested route.
+            Orange line = suggested route (fewest reported problems, then most
+            roads tagged lit, then shortest time).
             Grey dashed lines = alternative routes.
           </p>
 

@@ -302,13 +302,6 @@ function App() {
             accuracy,
           })
 
-          if (accuracy > 1000) {
-            alert(
-              `Location accurate nahi hai (${Math.round(accuracy)} metres). Please enable location services or try on your phone.`
-            )
-            return
-          }
-
           const mapLink = `https://www.google.com/maps?q=${latitude},${longitude}`
 
           const {
@@ -324,6 +317,7 @@ function App() {
             .from('trusted_contacts')
             .select('name, phone')
             .eq('user_id', user.id)
+            .order('created_at', { ascending: true })
 
           if (error) throw error
 
@@ -347,7 +341,8 @@ function App() {
           if (!share) return
 
           const contact = contacts[0]
-          const phone = contact.phone.replace(/\D/g, '')
+          let phone = contact.phone.replace(/\D/g, '').replace(/^0+/, '')
+          if (phone.length === 10) phone = `91${phone}`
           const whatsappUrl =
             `https://wa.me/${phone}?text=${encodeURIComponent(message)}`
 
@@ -642,18 +637,19 @@ function App() {
             </section>
           )}
 
-          {showJourney && (
-            <section className="journey-container">
-              <button
-                type="button"
-                className="journey-close"
-                onClick={() => setShowJourney(false)}
-              >
-                ✕ Close
-              </button>
-              <JourneySharing />
-            </section>
-          )}
+          <section
+            className="journey-container"
+            style={{ display: showJourney ? undefined : 'none' }}
+          >
+            <button
+              type="button"
+              className="journey-close"
+              onClick={() => setShowJourney(false)}
+            >
+              ✕ Close
+            </button>
+            <JourneySharing />
+          </section>
         </div>
 
         <aside className="dashboard-sidebar">

@@ -11,10 +11,72 @@ export default function JourneySharing() {
   const [shareLink, setShareLink] = useState('')
   const watchId = useRef(null)
 
+  function trackLocation(journeyId, userId) {
+    if (!navigator.geolocation) return
+
+    if (watchId.current !== null) {
+      navigator.geolocation.clearWatch(watchId.current)
+    }
+
+    watchId.current = navigator.geolocation.watchPosition(
+      async (pos) => {
+        const { error } = await supabase
+          .from('journeys')
+          .update({
+            current_lat: pos.coords.latitude,
+            current_lng: pos.coords.longitude,
+            last_location_at: new Date().toISOString(),
+          })
+          .eq('id', journeyId)
+          .eq('user_id', userId)
+          .eq('status', 'active')
+
+        if (error) console.error('Location update failed:', error.message)
+      },
+      (err) => {
+        setMessage(
+          `Journey active, but location update failed: ${err.message}`
+        )
+      },
+      { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 }
+    )
+  }
+
+  // Resume an active journey after a page refresh.
   useEffect(() => {
+    let active = true
+
+    async function restoreJourney() {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser()
+      if (!user) return
+
+      const { data, error } = await supabase
+        .from('journeys')
+        .select('*')
+        .eq('user_id', user.id)
+        .eq('status', 'active')
+        .order('expected_arrival', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+
+      if (!active || error || !data) return
+
+      setJourney(data)
+      setShareLink(
+        `${window.location.origin}/shared-journey/${data.share_token}`
+      )
+      trackLocation(data.id, user.id)
+    }
+
+    restoreJourney()
+
     return () => {
+      active = false
       if (watchId.current !== null) {
         navigator.geolocation.clearWatch(watchId.current)
+        watchId.current = null
       }
     }
   }, [])
@@ -80,37 +142,7 @@ export default function JourneySharing() {
           )
           setMessage('Journey started successfully.')
 
-          watchId.current = navigator.geolocation.watchPosition(
-            async (pos) => {
-              const { error: updateError } = await supabase
-                .from('journeys')
-                .update({
-                  current_lat: pos.coords.latitude,
-                  current_lng: pos.coords.longitude,
-                  last_location_at: new Date().toISOString(),
-                })
-                .eq('id', data.id)
-                .eq('user_id', user.id)
-                .eq('status', 'active')
-
-              if (updateError) {
-                console.error(
-                  'Location update failed:',
-                  updateError.message
-                )
-              }
-            },
-            (err) => {
-              setMessage(
-                `Journey active, but location update failed: ${err.message}`
-              )
-            },
-            {
-              enableHighAccuracy: true,
-              maximumAge: 10000,
-              timeout: 20000,
-            }
-          )
+          trackLocation(data.id, user.id)
         } catch (error) {
           setMessage(`Error: ${error.message}`)
         } finally {
